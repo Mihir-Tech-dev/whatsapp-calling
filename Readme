@@ -1,0 +1,189 @@
+# 📞 WhatsApp Business Calling
+
+A simple Node.js + HTML project to make **business-initiated outbound WhatsApp calls** using the Meta WhatsApp Cloud API with full WebRTC audio pipeline.
+
+---
+
+## 🚀 What This Does
+
+- Initiates outbound WhatsApp calls from your business number to any user
+- Full WebRTC audio pipeline (SDP offer/answer via Meta Cloud API)
+- Real-time call status updates via WebSocket (ringing → accepted → ended)
+- Send call permission requests to users before calling
+- End call remotely from the browser
+
+---
+
+## 🗂️ Project Structure
+
+```
+whatsapp_calling/
+├── index.html       # Frontend — call button + WebRTC + WebSocket client
+├── server.js        # Backend — Express + WebSocket + Meta API integration
+├── package.json     # Dependencies
+├── .env             # Secret keys (DO NOT commit)
+├── .env.example     # Template for environment variables
+└── .gitignore
+```
+
+---
+
+## ⚙️ Prerequisites
+
+- Node.js v18+
+- A Meta Developer account with:
+  - WhatsApp Business Cloud API set up
+  - A phone number with **calling enabled** (WhatsApp Manager → Phone Numbers → More → Call Settings → Allow voice calls: ON)
+  - Webhook configured and subscribed to `calls` field
+
+---
+
+## 🛠️ Setup
+
+### 1. Clone the repo
+
+```bash
+git clone https://github.com/your-username/whatsapp_calling.git
+cd whatsapp_calling
+```
+
+### 2. Install dependencies
+
+```bash
+npm install
+```
+
+### 3. Create your `.env` file
+
+```bash
+cp .env.example .env
+```
+
+Fill in your values:
+
+```env
+WHATSAPP_TOKEN=your_permanent_access_token
+PHONE_NUMBER_ID=your_phone_number_id
+WEBHOOK_VERIFY_TOKEN=any_string_you_choose
+```
+
+| Variable | Where to find it |
+|---|---|
+| `WHATSAPP_TOKEN` | Meta Developer Portal → Your App → WhatsApp → API Setup → Generate access token |
+| `PHONE_NUMBER_ID` | Meta Developer Portal → Your App → WhatsApp → API Setup → Phone number ID |
+| `WEBHOOK_VERIFY_TOKEN` | Any string you choose — must match what you enter in Meta Webhook config |
+
+### 4. Start the server
+
+```bash
+node server.js
+```
+
+Server runs at `http://localhost:3000`
+
+---
+
+## 🌐 Webhook Setup (Required for Audio)
+
+The webhook receives the SDP answer from Meta when a call is answered — this is required for audio to work.
+
+### Local development with ngrok
+
+```bash
+# In a separate terminal
+ngrok http 3000
+```
+
+Copy the `https://xxxx.ngrok-free.app` URL and:
+
+1. Go to: `developers.facebook.com/apps/YOUR_APP_ID/whatsapp-business/wa-settings/`
+2. Click **Configuration** in the left sidebar
+3. Set **Callback URL** to: `https://xxxx.ngrok-free.app/webhook`
+4. Set **Verify token** to your `WEBHOOK_VERIFY_TOKEN`
+5. Click **Verify and save**
+6. Scroll down → find `calls` field → toggle **Subscribe**
+
+---
+
+## 📱 How to Use
+
+1. Open `http://localhost:3000` in your browser
+2. Allow microphone permission when prompted
+3. Enter the target user's phone number (e.g. `919876543210` — no + or spaces)
+4. *(First time only)* Click **Request Call Permission** — user must accept on WhatsApp
+5. Click **Call on WhatsApp**
+6. User's WhatsApp rings → they answer → audio flows both ways 🔊
+7. Click **End Call** to terminate
+
+---
+
+## 🔄 Call Flow
+
+```
+Browser                    Server (Node.js)              Meta / WhatsApp
+───────                    ────────────────              ───────────────
+1. Connect WebSocket  →    Register browser ID
+2. Get mic + SDP offer
+3. POST /start-call   →    POST /calls (Meta API)   →    Ring user's WhatsApp
+                                                    ←    User answers
+4.                    ←    Webhook: event=connect        SDP answer from Meta
+5. setRemoteDescription()
+6. 🔊 Audio flows both ways!
+7. POST /end-call     →    POST /calls/:id/terminate →   Call ends
+```
+
+---
+
+## 🔑 Meta Setup Checklist
+
+- [ ] WhatsApp Business Cloud API configured
+- [ ] Phone number added and verified
+- [ ] Calling enabled: WhatsApp Manager → Phone Numbers → ⚙️ → More → Call settings → Allow voice calls: ON
+- [ ] Business verified in Meta Business Manager
+- [ ] Webhook configured with `calls` field subscribed
+- [ ] Payment method added to WhatsApp Business Account
+
+---
+
+## 📦 Dependencies
+
+| Package | Purpose |
+|---|---|
+| `express` | HTTP server |
+| `ws` | WebSocket server |
+| `cors` | Cross-origin requests |
+| `dotenv` | Environment variable loading |
+
+---
+
+## ⚠️ Important Notes
+
+- **Never commit your `.env` file** — it contains your access token
+- The temporary token from API Setup expires in ~24 hours — use a System User permanent token for production
+- The target user must have granted call permission before you can call them
+- ngrok URL changes every restart (on free plan) — update Meta webhook config each time
+- For production, deploy to a server with a stable HTTPS URL instead of ngrok
+
+---
+
+## 🚢 Production Deployment
+
+For production, deploy `server.js` to any Node.js host:
+
+- **Railway**: `railway up`
+- **Render**: connect GitHub repo → auto deploy
+- **Azure / AWS / GCP**: deploy as container or VM
+
+Then update the Meta webhook Callback URL with your production domain.
+
+Also update `index.html`:
+```js
+const BACKEND = "https://your-production-domain.com";
+const WS_URL  = "wss://your-production-domain.com";  // note: wss:// not ws://
+```
+
+---
+
+## 📄 License
+
+MIT

@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>WhatsApp Business Call</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      background: #f0f2f5;
+      font-family: sans-serif;
+    }
+    .card {
+      background: #fff;
+      border-radius: 16px;
+      padding: 40px 36px;
+      width: 380px;
+      box-shadow: 0 2px 16px rgba(0,0,0,0.10);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    h2 { font-size: 20px; font-weight: 600; color: #111; }
+    p  { font-size: 13px; color: #888; }
+    input {
+      width: 100%;
+      padding: 10px 14px;
+      border: 1px solid #ddd;
+      border-radius: 8px;
+      font-size: 15px;
+      outline: none;
+    }
+    input:focus { border-color: #25d366; }
+    .btn {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+      padding: 13px;
+      color: #fff;
+      border: none;
+      border-radius: 50px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: opacity 0.2s, transform 0.15s;
+    }
+    .btn:hover   { opacity: 0.88; transform: translateY(-1px); }
+    .btn:active  { transform: translateY(0); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+    .btn-perm  { background: #075E54; }
+    .btn-call  { background: #25d366; }
+    .btn-end   { background: #e53935; display: none; }
+    #status {
+      font-size: 13px;
+      text-align: center;
+      min-height: 18px;
+      font-weight: 500;
+      padding: 8px;
+      border-radius: 8px;
+    }
+    .ok  { color: #1ebe5d; background: #f0fdf4; }
+    .err { color: #e53935; background: #fff5f5; }
+    .inf { color: #555;    background: #f5f5f5; }
+    #ws-dot {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #ccc; display: inline-block; margin-right: 6px;
+    }
+    #ws-dot.connected { background: #25d366; }
+    #call-info {
+      font-size: 12px;
+      color: #888;
+      text-align: center;
+      display: none;
+    }
+    audio { display: none; }
+  </style>
+</head>
+<body>
+<div class="card">
+  <div>
+    <h2>📞 WhatsApp Business Call</h2>
+    <p style="margin-top:6px">
+      <span id="ws-dot"></span>
+      <span id="ws-label">Connecting to server…</span>
+    </p>
+  </div>
+
+  <input id="phone" type="tel" placeholder="User phone e.g. 919876543210"/>
+
+  <button class="btn btn-perm" onclick="requestPermission()">
+    🔔 Request Call Permission
+  </button>
+
+  <button class="btn btn-call" id="call-btn" onclick="startCall()">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="white">
+      <path d="M20.52 3.48A11.93 11.93 0 0 0 12 0C5.37 0 0 5.37 0 12a11.93 11.93 0 0 0 1.64 6.04L0 24l6.14-1.61A11.94 11.94 0 0 0 12 24c6.63 0 12-5.37 12-12 0-3.2-1.25-6.21-3.48-8.52zM12 22c-1.85 0-3.66-.5-5.24-1.44l-.37-.22-3.86 1.01 1.03-3.74-.24-.38A9.96 9.96 0 0 1 2 12C2 6.49 6.49 2 12 2s10 4.49 10 10-4.49 10-10 10zm5.47-7.4c-.3-.15-1.76-.87-2.03-.97-.27-.1-.47-.15-.67.15s-.77.97-.94 1.17c-.17.2-.34.22-.64.07a8.1 8.1 0 0 1-2.38-1.47 8.92 8.92 0 0 1-1.65-2.05c-.17-.3-.02-.46.13-.61.13-.13.3-.34.45-.51.15-.17.2-.3.3-.5.1-.2.05-.37-.02-.52-.08-.15-.67-1.62-.92-2.22-.24-.58-.49-.5-.67-.51h-.57c-.2 0-.52.07-.79.37S6.5 9.1 6.5 10.2c0 1.1.8 2.16.91 2.31.11.15 1.57 2.4 3.8 3.36.53.23.94.37 1.27.47.53.17 1.01.15 1.39.09.43-.07 1.32-.54 1.51-1.06.19-.52.19-.97.13-1.06-.06-.1-.24-.15-.52-.3z"/>
+    </svg>
+    Call on WhatsApp
+  </button>
+
+  <button class="btn btn-end" id="end-btn" onclick="endCall()">
+    📵 End Call
+  </button>
+
+  <div id="call-info"></div>
+  <div id="status" class="inf">Ready</div>
+
+  <!-- Hidden audio element to play remote audio from WhatsApp user -->
+  <audio id="remote-audio" autoplay playsinline></audio>
+</div>
+
+<script>
+  const BACKEND = "http://localhost:3000";
+  const WS_URL  = "ws://localhost:3000";
+
+  // ── State ────────────────────────────────────────────────────────
+  let ws          = null;
+  let pc          = null;       // RTCPeerConnection (kept alive for audio)
+  let localStream = null;
+  let currentCallId = null;
+  const browserId = "browser_" + Math.random().toString(36).slice(2, 10);
+
+  // ── WebSocket setup ──────────────────────────────────────────────
+  function connectWS() {
+    ws = new WebSocket(WS_URL);
+
+    ws.onopen = () => {
+      document.getElementById("ws-dot").className   = "connected";
+      document.getElementById("ws-label").textContent = "Connected to server";
+      // Register this browser tab with the server
+      ws.send(JSON.stringify({ type: "register", id: browserId }));
+    };
+
+    ws.onclose = () => {
+      document.getElementById("ws-dot").className   = "";
+      document.getElementById("ws-label").textContent = "Disconnected — retrying…";
+      setTimeout(connectWS, 3000); // auto-reconnect
+    };
+
+    ws.onerror = (e) => console.error("WS error:", e);
+
+    ws.onmessage = async (event) => {
+      const msg = JSON.parse(event.data);
+      console.log("WS message:", msg);
+
+      switch (msg.type) {
+
+        case "registered":
+          console.log("✅ Registered with server as:", msg.id);
+          break;
+
+        case "call_status":
+          setStatus(`📞 Call status: ${msg.status}`, "inf");
+          showCallInfo(`Call ID: ${msg.callId}`);
+          if (msg.status === "ringing") setStatus("📳 Ringing on user's WhatsApp…", "inf");
+          if (msg.status === "answered") setStatus("✅ Call answered! Audio connecting…", "ok");
+          break;
+
+        case "sdp_answer":
+          // ── KEY STEP: set remote description to complete WebRTC handshake ──
+          console.log("🔊 SDP answer received, completing WebRTC handshake...");
+          await handleSdpAnswer(msg.sdp, msg.sdpType);
+          break;
+
+        case "call_ended":
+          setStatus(`📵 Call ended (${msg.status})`, "err");
+          cleanupCall();
+          break;
+      }
+    };
+  }
+
+  // ── Handle SDP Answer from Meta webhook ──────────────────────────
+  async function handleSdpAnswer(sdp, sdpType) {
+    if (!pc) {
+      console.error("No RTCPeerConnection available!");
+      return;
+    }
+    try {
+      const answer = new RTCSessionDescription({ type: sdpType || "answer", sdp });
+      await pc.setRemoteDescription(answer);
+      console.log("✅ Remote description set — audio should flow now!");
+      setStatus("🔊 Audio connected!", "ok");
+    } catch (e) {
+      console.error("setRemoteDescription error:", e);
+      setStatus("Audio setup error: " + e.message, "err");
+    }
+  }
+
+  // ── Start Call ───────────────────────────────────────────────────
+  async function startCall() {
+    const phone = document.getElementById("phone").value.trim();
+    if (!phone) return setStatus("Enter a phone number", "err");
+
+    const btn = document.getElementById("call-btn");
+    btn.disabled = true;
+    setStatus("🎤 Requesting microphone…", "inf");
+
+    try {
+      // 1. Get mic access
+      localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+
+      // 2. Create RTCPeerConnection — keep it alive (don't close after SDP)
+      pc = new RTCPeerConnection({
+        iceServers: [
+          { urls: "stun:stun.l.google.com:19302" },
+          { urls: "stun:stun1.l.google.com:19302" }
+        ]
+      });
+
+      // 3. Add local audio tracks
+      localStream.getTracks().forEach(t => pc.addTrack(t, localStream));
+
+      // 4. Handle incoming remote audio from WhatsApp user
+      pc.ontrack = (event) => {
+        console.log("🔊 Remote track received:", event.streams);
+        const remoteAudio = document.getElementById("remote-audio");
+        remoteAudio.srcObject = event.streams[0];
+        setStatus("🔊 Audio streaming!", "ok");
+      };
+
+      pc.oniceconnectionstatechange = () => {
+        console.log("ICE state:", pc.iceConnectionState);
+        if (pc.iceConnectionState === "connected") setStatus("🔊 Audio connected!", "ok");
+        if (pc.iceConnectionState === "failed")    setStatus("⚠️ ICE connection failed", "err");
+      };
+
+      // 5. Create SDP offer
+      setStatus("📡 Generating SDP offer…", "inf");
+      const offer = await pc.createOffer({ offerToReceiveAudio: true });
+      await pc.setLocalDescription(offer);
+
+      // Wait for ICE gathering
+      await new Promise(resolve => {
+        if (pc.iceGatheringState === "complete") return resolve();
+        pc.onicegatheringstatechange = () => {
+          if (pc.iceGatheringState === "complete") resolve();
+        };
+        setTimeout(resolve, 3000);
+      });
+
+      const sdpOffer = pc.localDescription.sdp;
+
+      // 6. Send to backend (include browserId so webhook can route answer back)
+      setStatus("📲 Initiating call via Meta API…", "inf");
+      const res = await fetch(`${BACKEND}/start-call`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ to: phone, sdpOffer, browserId })
+      });
+
+      const data = await res.json();
+
+      if (res.ok) {
+        currentCallId = data.call_id;
+        setStatus("📳 Ringing… waiting for user to answer", "inf");
+        showCallInfo(`Call ID: ${currentCallId}`);
+        document.getElementById("end-btn").style.display = "flex";
+        btn.disabled = false;
+      } else {
+        setStatus(`❌ ${data.error?.message || JSON.stringify(data.error)}`, "err");
+        cleanupCall();
+        btn.disabled = false;
+      }
+
+    } catch (e) {
+      setStatus("Error: " + e.message, "err");
+      cleanupCall();
+      btn.disabled = false;
+    }
+  }
+
+  // ── End Call ─────────────────────────────────────────────────────
+  async function endCall() {
+    if (!currentCallId) return;
+
+    await fetch(`${BACKEND}/end-call`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ callId: currentCallId })
+    });
+
+    cleanupCall();
+    setStatus("📵 Call ended", "inf");
+  }
+
+  // ── Cleanup ──────────────────────────────────────────────────────
+  function cleanupCall() {
+    if (localStream) { localStream.getTracks().forEach(t => t.stop()); localStream = null; }
+    if (pc)          { pc.close(); pc = null; }
+    currentCallId = null;
+    document.getElementById("end-btn").style.display  = "none";
+    document.getElementById("call-btn").disabled      = false;
+    document.getElementById("call-info").style.display = "none";
+    document.getElementById("remote-audio").srcObject = null;
+  }
+
+  // ── Request Permission ───────────────────────────────────────────
+  async function requestPermission() {
+    const phone = document.getElementById("phone").value.trim();
+    if (!phone) return alert("Enter a phone number first");
+
+    setStatus("Sending permission request…", "inf");
+    const res  = await fetch(`${BACKEND}/request-permission`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ to: phone })
+    });
+    const data = await res.json();
+    console.log(data);
+    if (res.ok) {
+      setStatus("✅ Permission request sent! Ask user to accept on WhatsApp.", "ok");
+    } else {
+      setStatus("❌ " + (data.error?.message || JSON.stringify(data)), "err");
+    }
+  }
+
+  // ── Helpers ──────────────────────────────────────────────────────
+  function setStatus(msg, type) {
+    const el = document.getElementById("status");
+    el.textContent = msg;
+    el.className   = type;
+  }
+
+  function showCallInfo(msg) {
+    const el = document.getElementById("call-info");
+    el.textContent    = msg;
+    el.style.display  = "block";
+  }
+
+  // ── Init ─────────────────────────────────────────────────────────
+  connectWS();
+</script>
+</body>
+</html>
